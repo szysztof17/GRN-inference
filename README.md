@@ -7,7 +7,7 @@ Code and figure data for:
 
 We study how a fixed sequencing budget should be split between the number of cells and the depth per cell
 for GRN inference, and whether adding chromatin accessibility (scATAC-seq) helps. Experiments are built on the
-[BEELINE](https://github.com/Murali-group/Beeline) framework with STRING v12.0 as the reference network.
+[BEELINE](https://github.com/Murali-group/Beeline) framework with [STRING v12.0](https://string-db.org) as the reference network.
 
 
 
