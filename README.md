@@ -1,18 +1,82 @@
-# Master's project
+# Sequencing budget allocation for inferring gene regulatory networks from single-cell data
 
-General structure:
-* `BEELINE/` directory should contain a clone of the forked BEELINE repository, [szysztof17/Beeline](https://github.com/szysztof17/Beeline).
-* `config/` directory contains configuration information, including the central `config.yml` file.
-* `data/` directory contains all the source data.
-* `env/` directory contains conda environments.
-* `figures/` directory contains processed data (`figures/data/`), scripts to plot them (`figures/scripts/`), and final plots (`figures/plots/`).
-* `src/` directory contains the code to perform the analyses. It is first divided by programming language, then by workflow.
+Code and figure data for:
+
+> Lukasz K., Jankowski A. *Sequencing budget allocation for inferring gene regulatory networks from single-cell data.* 
+
+
+We study how a fixed sequencing budget should be split between the number of cells and the depth per cell
+for GRN inference, and whether adding chromatin accessibility (scATAC-seq) helps. Experiments are built on the
+[BEELINE](https://github.com/Murali-group/Beeline) framework with STRING v12.0 as the reference network.
+
+
+
+
+## Repository layout
+
+| Folder | Content |
+|---|---|
+| `src/py` | pipeline scripts (STRING preparation, downsampling, metacells, CellOracle, LINGER, SCENIC+) |
+| `src/R` | Cicero co-accessibility (input to CellOracle) |
+| `src/jupyter` | step-by-step notebooks |
+| `config/` | YAML configs |
+| `env/` | one conda environment per tool |
+| `data/` | gene lists and the STRING reference network (raw datasets are **not** included) |
+| `figures/` | plotting scripts, data behind each plot, PDFs |
+| `BEELINE/` | a clone of the forked BEELINE repository, [szysztof17/Beeline](https://github.com/szysztof17/Beeline).|
+
+## Workflow overview
+
+```
+raw dataset ──► [Step 1] notebook: QC, normalisation, HVG selection
+                          │  writes BEELINE inputs (ExpressionData.csv, refNetwork.csv)
+                          ▼
+              [Step 2] optional: downsampling / metacells  ──► more BEELINE input folders
+                          │
+                          ▼
+              [Step 3] BEELINE: BLRunner.py (infer networks) ──► BLEvaluator.py (AUROC, AUPR, EPR)
+                          │
+                          ▼
+                  figures/scripts  ──► figures/*.pdf
+```
+
+
 
 ## BEELINE
 
 This project is largely based on the BEELINE framework for benchmarking of GRN inference methods, with its fork with minor changes available at [szysztof17/Beeline](https://github.com/szysztof17/Beeline), and the original from Murali group is available at [Murali-group/BEELINE](https://github.com/Murali-group/Beeline).
 
-## Some analyses
+## Step 0 - Reference network (STRING v12.0)
+
+The reference network contains high-confidence (combined score > 700) STRING v12.0 pairs, mapped to gene names.
+
+```bash
+# download 9606.protein.links.v12.0.txt.gz and 9606.protein.info.v12.0.txt.gz from https://string-db.org
+python src/py/string_pairs.py 
+# -> data/9606_protein_links_gene_names_combined_score_700.csv
+```
+## Step 1 - Datasets and BEELINE inputs
+
+| Dataset | Source / Reference |
+|---|---|
+| hHep (Camp et al., 2017) | [Camp et al. (2017)](https://doi.org/10.1038/nature22796) |
+| Kim23 (liver organoids) | [Kim et al. (2023)](https://doi.org/10.1016/j.isci.2023.107675) |
+| Buenrostro18 (hematopoiesis) | [Buenrostro et al. (2018)](https://doi.org/10.1016/j.cell.2018.03.074) |
+| PBMC10k multiome | [10x Genomics – PBMC from a Healthy Donor (Granulocytes Removed Through Cell Sorting, 10k)](https://www.10xgenomics.com/datasets/pbmc-from-a-healthy-donor-granulocytes-removed-through-cell-sorting-10-k-1-standard-2-0-0/datasets) |
+
+**The notebooks ends when the folder below exists; this is where BEELINE takes over:**
+
+```
+BEELINE/inputs/<dataset>/<dataset>_STRING12_1000TFs/
+├── ExpressionData.csv     # genes x cells, log-normalised
+└── refNetwork.csv         # STRING pairs restricted to the genes above
+```
+
+`1000TFs` = the 1,000 most variable genes plus all curated TFs among the highly variable genes
+(2000 for the multi-omic comparison).
+
+
+## Step 2 - Preprocessing and analyses
 
 We showcased main analyses as jupyter notebooks. They should be run in the general enviroment (`env/sc_analysis.yml`) or a specific one.
 
@@ -36,56 +100,40 @@ We also included notebooks showcasing key steps in the analysis for the PBMC10k 
 
 As a result we obtain a number of datasets prepared for BEELINE analysis, and next step would be (after adjusting the config file to fit our purpose), to:
 
-```         
-cd BEELINE
-python BLRunner.py --config config-files/buenrostro18_config.yaml # and ../src/py/monitor_for_genie_output.py buenrostro18.yaml on some servers to prevent getting stuck
-python BLEvaluator.py --config config-files/buenrostro18_config.yaml --epr --auc
+## Step 3 - Running BEELINE
+
+BEELINE reads a YAML config describing the dataset folders and the algorithms to run.
+It is generated in notebook after preprocessing.
+
+```yaml
+input_settings:
+  input_dir: "inputs"
+  dataset_dir: "<dataset>"
+  datasets:
+    - name: "<dataset>_STRING12_1000TFs"
+      exprData: "ExpressionData.csv"
+      trueEdges: "refNetwork.csv"
+  algorithms:
+    - name: "GENIE3"
+      params: {should_run: [True]}
+    - name: "GRNBOOST2"
+      params: {should_run: [True]}
+    - name: "PIDC"
+      params: {should_run: [True]}
+output_settings:
+  output_dir: "outputs"
+  output_prefix: "<dataset>"
 ```
+
+
+```bash
+cd BEELINE
+python BLRunner.py    --config <path/to/config.yaml>              # writes outputs/<dataset>/<ALGORITHM>/rankedEdges.csv
+python BLEvaluator.py --config <path/to/config.yaml> --auc --epr  # AUROC, AUPR, early precision
+```
+For detailed instruction to the tool refer to [Murali-group/BEELINE](https://github.com/Murali-group/Beeline).
 
 ## Figures
 
-Figures for the thesis are generated using scripts found in `figures/scripts`.
-
-## CellOracle wrapper (env: `co_env`)
-
-(and SCENIC+ wrapper included as `run_scenicplus.py`, env: `scenic_plus`)
-
-### 1. Code & Config Files
-
-These are the files that *run* the pipeline:
-
--   **`run_celloracle.py`**: The main Python script you execute.
--   **`pbmc.yml`** (or your config file): The YAML file you pass to the Python script.
--   **`cicero_for_celloracle.R`**: This R script is called by the Python script. It must be placed in: `<BASE_DIR>/src/R/cicero_for_celloracle.R`.
-
-### 2. Data Files
-
-These are the *inputs* defined inside your `[dataset].yml` config. The pipeline's logic will determine *which* of these it needs based on your settings (like `USE_ATAC_SEQ` or `PREPROCESSED_ADATA_PATH`).
-
-#### Always Needed
-
-The pipeline uses these to process the scRNA-seq data and build the final network with respect to BEELINE's requirements: \* **TF List File**: (`config["tf_list_file"]`) \* *Example from pbmc.yaml config:* `/home/kl467102/Beeline-238/inputs/hHep/human-tfs.csv` \* **Network File**: (`config["network_file"]`) \* *Example from pbmc.yaml config:* `/home/kl467102/string_dir/9606_protein_links_gene_names_combined_score_700.csv`
-
-#### scRNA-seq Data (Needs one of these)
-
-Due to the individual nature of eachd ataset, we recommend passing a preprocessed `.h5ad` file
-
--   **If `PREPROCESSED_ADATA_PATH` is set** (skipping preprocessing):
-    -   **Processed AnnData File**: (`config["PREPROCESSED_ADATA_PATH"]`)
-        -   *Example:* `/home/kl467102/thesis/BEELINE/inputs/pbmc10k/pbmc10k_STRING12_2000TFs/adata.h5ad`
--   **If `PREPROCESSED_ADATA_PATH` is `null`** (running from raw):
-    -   **Raw H5 File**: (`config["RAW_INPUT_DIRS"]["H5"]`)
-        -   *Example:* `data/pbmc_granulocyte_sorted_10k/pbmc_granulocyte_sorted_10k_filtered_feature_bc_matrix.h5`
-
-#### scATAC-seq Data (Only if `USE_ATAC_SEQ: True`)
-
-These are only needed if you're building a custom GRN and are **not** providing an intermediate file (like `CUSTOM_GRN`).
-
--   **Chromosome Sizes**: (`config["RAW_INPUT_DIRS"]["CHROM_SIZES"]`)
-    -   *Example:* `data/ARC/refdata-cellranger-arc-GRCh38-2020-A-2.0.0/star/chrNameLength.txt`
--   **ATAC Peak Directory**: (`config["RAW_INPUT_DIRS"]["ATAC"]`)
-    -   This directory must contain three specific files, which the R script (`cicero_for_celloracle.R`) looks for:
-        1.  `matrix.mtx.gz`
-        2.  `barcodes.tsv.gz`
-        3.  `peaks.bed.gz`
-
+Plot scripts in `figures/scripts/` read the CSVs in `figures/data/` and write PDFs to `figures/`.
+Run them from `figures/scripts/`, e.g. `python hhep_method_comparison.py`.
