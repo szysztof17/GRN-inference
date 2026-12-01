@@ -19,6 +19,7 @@ def run_cicero(config, r_env_path):
     Executes the Cicero R script, including cell filtering and preprocessing.
     """
     print("--- Running Step 1: Cicero Analysis (with preprocessing) ---")
+    r_env_path = os.path.expanduser(str(r_env_path))
     script_path = Path(config["base_dir"]) / "src/R/cicero_for_celloracle.R"
     output_dir = Path(config["cicero_output_dir"])
     dataset_cicero_dir = output_dir / config["dataset_name"]
@@ -34,6 +35,7 @@ def run_cicero(config, r_env_path):
         "--min_count", str(config["min_peaks_per_cell"]),
         "--max_count", str(config["max_peaks_per_cell"])
     ]
+
 
     try:
         # Using capture_output to show R script's print statements in real time
@@ -80,8 +82,9 @@ def preprocess_scrna(config, qc_params):
     Performs QC, filtering, and preparation of scRNA-seq data.
     """
     print("\n--- Running Step 3: Preprocessing scRNA-seq data from raw files ---")
+    n_top_hvg = config["n_top_hvg"]
     output_dir = Path(config["beeline_inputs_dir"])
-    param_prefix = output_dir / f"{config['dataset_name']}_{config['network_name']}_{config['n_top_hvg']}TFs"
+    param_prefix = output_dir / f"{config['dataset_name']}_{config['network_name']}_{n_top_hvg}TFs"
     os.makedirs(param_prefix, exist_ok=True)
     
     adata_path = Path(config["input_adata_path"]) 
@@ -160,38 +163,35 @@ def preprocess_scrna(config, qc_params):
 
 def scan_motifs(config, filtered_peaks_path):
     """
-    Performs motif scanning on the filtered peaks.
+    Motif scanning on the filtered peaks. Returns the TF-info DataFrame (the 'base GRN').
     """
     print("\n--- Running Step 4: Motif Scanning ---")
+    ref_genome = config["ref_genome"]
     output_dir = Path(config["celloracle_output_dir"])
     os.makedirs(output_dir, exist_ok=True)
-    genome_installation = ma.is_genome_installed(ref_genome=config["ref_genome"],
-                                             genomes_dir=None)
-    if not genome_installation:
+    if not ma.is_genome_installed(ref_genome=ref_genome, genomes_dir=None):
         import genomepy
         genomepy.install_genome(name=ref_genome, provider="UCSC", genomes_dir=None)
     else:
         print(ref_genome, "is installed.")
 
     peaks = pd.read_csv(filtered_peaks_path, index_col=0)
-    peaks = ma.check_peak_format(peaks, ref_genome=config["ref_genome"])
+    peaks = ma.check_peak_format(peaks, ref_genome=ref_genome)
 
-    tfi = ma.TFinfo(peak_data_frame=peaks, ref_genome=config["ref_genome"])
+    tfi = ma.TFinfo(peak_data_frame=peaks, ref_genome=ref_genome)
     tfi.scan(fpr=0.02, motifs=None, verbose=True)
 
     tfi.reset_filtering()
     tfi.filter_motifs_by_score(threshold=10)
     tfi.make_TFinfo_dataframe_and_dictionary(verbose=True)
     df = tfi.to_dataframe()
-    parquet_path = output_dir / "tf_info.parquet"
+    parquet_path = output_dir / "tfinfo.parquet"   # same name as in config/pbmc.yml (CUSTOM_GRN)
     df.to_parquet(parquet_path)
 
-    # If you want, you can save the result as a dictionary as follows.
     td = tfi.to_dictionary(dictionary_type="TF2targetgenes")
     save_as_pickled_object(td, output_dir / "TFinfo_TF2targetgenes.pickled")
-
-    print(f"Motif scan results (tf_info.parquet) saved in: {output_dir}")
-    return parquet_path
+    print(f"Motif scan results ({parquet_path.name}) saved in: {output_dir}")
+    return df
 
 def run_celloracle(config, adata_path, base_grn):
     """
